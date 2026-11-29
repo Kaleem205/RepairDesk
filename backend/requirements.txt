@@ -1,3 +1,7 @@
 fastapi
 uvicorn
 python-multipart
+numpy
+scipy
+noisereduce
+faster-whisper

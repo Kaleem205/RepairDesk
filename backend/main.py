@@ -7,7 +7,9 @@ from tempfile import TemporaryDirectory
 
 from fastapi import FastAPI, HTTPException, UploadFile
 
+from backend.noise import load_and_reduce_noise
 from backend.speech import detect_speech
+from backend.transcription import transcribe_audio
 
 app = FastAPI(title="RepairDesk API")
 
@@ -46,11 +48,13 @@ def inspect_recording(file: UploadFile):
             stream = metadata["streams"][0]
             audio_format = metadata["format"]
             duration = float(audio_format["duration"])
+            sample_rate = int(stream["sample_rate"])
+            channels = int(stream["channels"])
 
             if audio_format["format_name"] != extension[1:] or duration <= 0:
                 raise ValueError("Invalid audio format or duration")
 
-            # Convert the first audio stream to a 16 kHz mono WAV.
+            # Convert the upload to a 16 kHz mono WAV.
             subprocess.run(
                 [
                     "ffmpeg", "-nostdin", "-v", "error",
@@ -70,18 +74,6 @@ def inspect_recording(file: UploadFile):
 
             speech_segments = detect_speech(prepared_path)
 
-            return {
-                "filename": filename,
-                "duration_seconds": round(duration, 3),
-                "sample_rate_hz": int(stream["sample_rate"]),
-                "channels": int(stream["channels"]),
-                "prepared_audio": {
-                    "sample_rate_hz": prepared_rate,
-                    "channels": prepared_channels,
-                },
-                "speech_segments": speech_segments,
-            }
-
         except (
             subprocess.SubprocessError,
             KeyError,
@@ -93,3 +85,26 @@ def inspect_recording(file: UploadFile):
             raise HTTPException(
                 422, "The recording could not be read or converted."
             ) from error
+
+        if not speech_segments:
+            raise HTTPException(422, "No speech was detected in this recording.")
+
+        # Send audio samples directly to Whisper.
+        original, cleaned = load_and_reduce_noise(prepared_path)
+        transcripts = {
+            "original": transcribe_audio(original),
+            "noise_reduced": transcribe_audio(cleaned),
+        }
+
+        return {
+            "filename": filename,
+            "duration_seconds": round(duration, 3),
+            "sample_rate_hz": sample_rate,
+            "channels": channels,
+            "prepared_audio": {
+                "sample_rate_hz": prepared_rate,
+                "channels": prepared_channels,
+            },
+            "speech_segments": speech_segments,
+            "transcripts": transcripts,
+        }
