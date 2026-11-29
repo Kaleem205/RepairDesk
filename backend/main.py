@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 
 from fastapi import FastAPI, HTTPException, UploadFile
 
+from backend.speech import detect_speech
+
 app = FastAPI(title="RepairDesk API")
 
 
@@ -62,10 +64,11 @@ def inspect_recording(file: UploadFile):
                 timeout=30,
             )
 
-            # Read the new WAV to confirm its sample rate and channels.
             with wave.open(str(prepared_path), "rb") as prepared:
                 prepared_rate = prepared.getframerate()
                 prepared_channels = prepared.getnchannels()
+
+            speech_segments = detect_speech(prepared_path)
 
             return {
                 "filename": filename,
@@ -76,6 +79,7 @@ def inspect_recording(file: UploadFile):
                     "sample_rate_hz": prepared_rate,
                     "channels": prepared_channels,
                 },
+                "speech_segments": speech_segments,
             }
 
         except (
