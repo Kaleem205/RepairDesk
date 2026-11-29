@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 
 from backend.noise import load_and_reduce_noise
 from backend.speech import detect_speech
+from backend.storage import get_analysis, save_analysis
 from backend.transcription import transcribe_audio
 
 app = FastAPI(title="RepairDesk API")
@@ -30,7 +31,6 @@ def inspect_recording(file: UploadFile):
             shutil.copyfileobj(file.file, destination)
 
         try:
-            # Read the original recording's audio details.
             result = subprocess.run(
                 [
                     "ffprobe", "-v", "error", "-select_streams", "a:0",
@@ -54,7 +54,6 @@ def inspect_recording(file: UploadFile):
             if audio_format["format_name"] != extension[1:] or duration <= 0:
                 raise ValueError("Invalid audio format or duration")
 
-            # Convert the upload to a 16 kHz mono WAV.
             subprocess.run(
                 [
                     "ffmpeg", "-nostdin", "-v", "error",
@@ -89,14 +88,13 @@ def inspect_recording(file: UploadFile):
         if not speech_segments:
             raise HTTPException(422, "No speech was detected in this recording.")
 
-        # Send audio samples directly to Whisper.
         original, cleaned = load_and_reduce_noise(prepared_path)
         transcripts = {
             "original": transcribe_audio(original),
             "noise_reduced": transcribe_audio(cleaned),
         }
 
-        return {
+        return save_analysis({
             "filename": filename,
             "duration_seconds": round(duration, 3),
             "sample_rate_hz": sample_rate,
@@ -107,4 +105,14 @@ def inspect_recording(file: UploadFile):
             },
             "speech_segments": speech_segments,
             "transcripts": transcripts,
-        }
+        })
+
+
+@app.get("/recordings/{analysis_id}")
+def retrieve_recording(analysis_id: str):
+    result = get_analysis(analysis_id)
+
+    if result is None:
+        raise HTTPException(404, "No saved analysis has that ID.")
+
+    return result
