@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -19,10 +20,13 @@ def inspect_recording(file: UploadFile):
 
     with TemporaryDirectory() as folder:
         audio_path = Path(folder) / f"recording{extension}"
+        prepared_path = Path(folder) / "prepared.wav"
+
         with audio_path.open("wb") as destination:
             shutil.copyfileobj(file.file, destination)
 
         try:
+            # Read the original recording's audio details.
             result = subprocess.run(
                 [
                     "ffprobe", "-v", "error", "-select_streams", "a:0",
@@ -35,6 +39,7 @@ def inspect_recording(file: UploadFile):
                 check=True,
                 timeout=15,
             )
+
             metadata = json.loads(result.stdout)
             stream = metadata["streams"][0]
             audio_format = metadata["format"]
@@ -43,12 +48,44 @@ def inspect_recording(file: UploadFile):
             if audio_format["format_name"] != extension[1:] or duration <= 0:
                 raise ValueError("Invalid audio format or duration")
 
+            # Convert the first audio stream to a 16 kHz mono WAV.
+            subprocess.run(
+                [
+                    "ffmpeg", "-nostdin", "-v", "error",
+                    "-i", str(audio_path),
+                    "-map", "0:a:0",
+                    "-ar", "16000", "-ac", "1",
+                    "-c:a", "pcm_s16le", str(prepared_path),
+                ],
+                capture_output=True,
+                check=True,
+                timeout=30,
+            )
+
+            # Read the new WAV to confirm its sample rate and channels.
+            with wave.open(str(prepared_path), "rb") as prepared:
+                prepared_rate = prepared.getframerate()
+                prepared_channels = prepared.getnchannels()
+
             return {
                 "filename": filename,
                 "duration_seconds": round(duration, 3),
                 "sample_rate_hz": int(stream["sample_rate"]),
                 "channels": int(stream["channels"]),
+                "prepared_audio": {
+                    "sample_rate_hz": prepared_rate,
+                    "channels": prepared_channels,
+                },
             }
 
-        except (subprocess.SubprocessError, KeyError, IndexError, ValueError) as error:
-            raise HTTPException(422, "The recording could not be read.") from error
+        except (
+            subprocess.SubprocessError,
+            KeyError,
+            IndexError,
+            ValueError,
+            wave.Error,
+            EOFError,
+        ) as error:
+            raise HTTPException(
+                422, "The recording could not be read or converted."
+            ) from error
