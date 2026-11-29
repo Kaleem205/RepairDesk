@@ -5,6 +5,7 @@ import subprocess
 import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 from fastapi import FastAPI, HTTPException, UploadFile
 
@@ -24,6 +25,8 @@ def inspect_recording(file: UploadFile):
 
     if extension not in {".mp3", ".wav"}:
         raise HTTPException(415, "Upload an MP3 or WAV file.")
+
+    started_at = perf_counter()
 
     with TemporaryDirectory() as folder:
         audio_path = Path(folder) / f"recording{extension}"
@@ -96,6 +99,9 @@ def inspect_recording(file: UploadFile):
             "noise_reduced": transcribe_audio(cleaned),
         }
 
+        processing_seconds = perf_counter() - started_at
+        real_time_factor = processing_seconds / duration
+
         return save_analysis({
             "filename": filename,
             "duration_seconds": round(duration, 3),
@@ -107,6 +113,8 @@ def inspect_recording(file: UploadFile):
             },
             "speech_segments": speech_segments,
             "transcripts": transcripts,
+            "processing_seconds": round(processing_seconds, 3),
+            "real_time_factor": round(real_time_factor, 3),
         })
 
 
