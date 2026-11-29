@@ -1,4 +1,5 @@
 import json
+import logging
 import shutil
 import subprocess
 import wave
@@ -13,6 +14,7 @@ from backend.storage import get_analysis, save_analysis
 from backend.transcription import transcribe_audio
 
 app = FastAPI(title="RepairDesk API")
+logger = logging.getLogger(__name__)
 
 
 @app.post("/recordings/inspect")
@@ -116,3 +118,40 @@ def retrieve_recording(analysis_id: str):
         raise HTTPException(404, "No saved analysis has that ID.")
 
     return result
+
+
+@app.post("/recordings/batch")
+def inspect_batch(files: list[UploadFile]):
+    results = []
+
+    for file in files:
+        item = {"filename": file.filename}
+
+        try:
+            analysis = inspect_recording(file)
+        except HTTPException as error:
+            item.update(
+                status="failed",
+                status_code=error.status_code,
+                error=error.detail,
+            )
+        except Exception:
+            logger.exception("Batch analysis failed")
+            item.update(
+                status="failed",
+                status_code=500,
+                error="The recording could not be processed.",
+            )
+        else:
+            item.update(status="success", analysis=analysis)
+
+        results.append(item)
+
+    succeeded = sum(item["status"] == "success" for item in results)
+
+    return {
+        "total": len(results),
+        "succeeded": succeeded,
+        "failed": len(results) - succeeded,
+        "results": results,
+    }
