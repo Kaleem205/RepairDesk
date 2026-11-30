@@ -11,6 +11,9 @@ struct ContentView: View {
 
             BatchView()
                 .tabItem { Label("Batch", systemImage: "square.stack.3d.up") }
+
+            SavedAnalysisView()
+                .tabItem { Label("Saved", systemImage: "clock.arrow.circlepath") }
         }
         .tint(Theme.teal)
         .environmentObject(appEnvironment)
