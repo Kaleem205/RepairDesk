@@ -13,6 +13,7 @@ struct RepairJob: Codable, Identifiable {
     var issue = ""
     var customerName = ""
     var phone = ""
+    var technician: String?
     var visitDate: Date?
     var status: Status = .new
     var updatedAt = Date.now
@@ -34,6 +35,7 @@ struct RepairJob: Codable, Identifiable {
             "coffee machine", "air fryer", "refrigerator", "dishwasher", "microwave",
             "freezer", "vacuum", "dryer", "blender", "kettle", "stove", "fridge", "oven", "iron"
         ]
+
         let words = transcript.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
         let normalized = " " + words.filter { !$0.isEmpty }.joined(separator: " ") + " "
 
@@ -52,6 +54,7 @@ struct RepairJob: Codable, Identifiable {
         guard let expression = try? NSRegularExpression(pattern: introduction, options: .caseInsensitive) else {
             return nil
         }
+
         let matches = expression.matches(in: transcript, range: NSRange(transcript.startIndex..., in: transcript))
         // A conversation with multiple introductions needs a human to choose the customer.
         guard matches.count == 1, let match = Range(matches[0].range, in: transcript) else {
@@ -64,6 +67,7 @@ struct RepairJob: Codable, Identifiable {
             "my", "i", "i'm", "i’ve", "i've", "i’m", "and", "the", "our", "we", "it",
             "can", "could", "please", "uh", "um", "speaking", "calling", "from", "at", "with"
         ]
+
         let name = words.prefix { !continuation.contains($0.lowercased()) }
         let followingWords = words.dropFirst(name.count).prefix(2).map { $0.lowercased() }
         if let nextWord = followingWords.first,
@@ -76,19 +80,28 @@ struct RepairJob: Codable, Identifiable {
               name.allSatisfy({ $0.range(of: nameWord, options: .regularExpression) != nil }) else {
             return nil
         }
+
         let candidate = name.joined(separator: " ")
         let invalidNames: Set<String> = ["unknown", "anonymous", "not provided", "no name", "not available"]
         guard candidate.count >= 2, !invalidNames.contains(candidate.lowercased()) else {
             return nil
         }
+
         return candidate
     }
 
     var handoff: String {
-        var lines = ["\(isDemo ? "Demo repair job" : "Repair job") — \(appliance)", issue, "Status: \(status.rawValue)"]
+        var lines = [
+            "\(isDemo ? "Demo repair job" : "Repair job") — \(appliance)",
+            issue,
+            "Status: \(status.rawValue)"
+        ]
+
         if !customerName.isEmpty { lines.append("Customer: \(customerName)") }
         if !phone.isEmpty { lines.append("Phone: \(phone)") }
+        if let technician { lines.append("Technician: \(technician)") }
         if let visitDate { lines.append("Visit: \(visitDate.formatted(date: .abbreviated, time: .shortened))") }
+
         return lines.joined(separator: "\n")
     }
 }
@@ -129,6 +142,9 @@ final class JobStore: ObservableObject {
         var job = draft
         job.appliance = job.appliance.trimmingCharacters(in: .whitespacesAndNewlines)
         job.issue = job.issue.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let technician = job.technician?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        job.technician = technician.isEmpty ? nil : technician
         job.updatedAt = .now
 
         var updated = jobs
@@ -161,10 +177,15 @@ final class JobStore: ObservableObject {
 
     private func persist(_ updated: [RepairJob]) throws {
         guard loadError == nil else { throw StoreError.unavailable }
+
         let location = try fileLocation()
         let sorted = updated.sorted { $0.updatedAt > $1.updatedAt }
         let data = try JSONEncoder().encode(sorted)
-        try FileManager.default.createDirectory(at: location.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        try FileManager.default.createDirectory(
+            at: location.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
         try data.write(to: location, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         jobs = sorted
     }
@@ -175,8 +196,10 @@ final class JobStore: ObservableObject {
 
         var errorDescription: String? {
             switch self {
-            case .missingDetails: return "Enter the appliance and describe the reported issue."
-            case .unavailable: return "Reload your saved jobs before making changes."
+            case .missingDetails:
+                return "Enter the appliance and describe the reported issue."
+            case .unavailable:
+                return "Reload your saved jobs before making changes."
             }
         }
     }
