@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 struct JobsView: View {
@@ -264,6 +265,35 @@ struct JobEditorView: View {
         store.jobs.first { $0.id == draft.id }
     }
 
+    private var serviceAddress: Binding<String> {
+        Binding(
+            get: { draft.serviceAddress ?? "" },
+            set: { draft.serviceAddress = $0 }
+        )
+    }
+
+    private var mapsURL: URL? {
+        let address = (draft.serviceAddress ?? "")
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+
+        guard !address.isEmpty else { return nil }
+
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "maps.apple.com"
+        components.path = "/search"
+        components.queryItems = [URLQueryItem(name: "query", value: address)]
+
+        // Keep literal plus signs in addresses and Plus Codes.
+        components.percentEncodedQuery = components.percentEncodedQuery?
+            .replacingOccurrences(of: "+", with: "%2B")
+
+        return components.url
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -287,6 +317,18 @@ struct JobEditorView: View {
                     TextField("Phone (optional)", text: $draft.phone)
                         .textContentType(.telephoneNumber)
                         .keyboardType(.phonePad)
+                }
+
+                Section("Service address") {
+                    TextField("Street address, area, and city", text: serviceAddress, axis: .vertical)
+                        .textContentType(.fullStreetAddress)
+                        .lineLimit(2...4)
+
+                    if let mapsURL {
+                        Link(destination: mapsURL) {
+                            Label("Open in Maps", systemImage: "map")
+                        }
+                    }
                 }
 
                 Section("Work") {

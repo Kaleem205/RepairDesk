@@ -13,6 +13,7 @@ struct RepairJob: Codable, Identifiable {
     var issue = ""
     var customerName = ""
     var phone = ""
+    var serviceAddress: String?
     var technician: String?
     var visitDate: Date?
     var status: Status = .new
@@ -26,7 +27,9 @@ struct RepairJob: Codable, Identifiable {
     }
 
     var canSave: Bool {
-        [appliance, issue].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        [appliance, issue].allSatisfy {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     static func draft(from analysis: Analysis, transcript: String, isDemo: Bool) -> Self {
@@ -56,6 +59,7 @@ struct RepairJob: Codable, Identifiable {
         }
 
         let matches = expression.matches(in: transcript, range: NSRange(transcript.startIndex..., in: transcript))
+
         // A conversation with multiple introductions needs a human to choose the customer.
         guard matches.count == 1, let match = Range(matches[0].range, in: transcript) else {
             return nil
@@ -70,6 +74,7 @@ struct RepairJob: Codable, Identifiable {
 
         let name = words.prefix { !continuation.contains($0.lowercased()) }
         let followingWords = words.dropFirst(name.count).prefix(2).map { $0.lowercased() }
+
         if let nextWord = followingWords.first,
            ["from", "at", "with"].contains(nextWord) || followingWords == ["calling", "from"] {
             return nil
@@ -100,7 +105,9 @@ struct RepairJob: Codable, Identifiable {
         if !customerName.isEmpty { lines.append("Customer: \(customerName)") }
         if !phone.isEmpty { lines.append("Phone: \(phone)") }
         if let technician { lines.append("Technician: \(technician)") }
-        if let visitDate { lines.append("Visit: \(visitDate.formatted(date: .abbreviated, time: .shortened))") }
+        if let visitDate {
+            lines.append("Visit: \(visitDate.formatted(date: .abbreviated, time: .shortened))")
+        }
 
         return lines.joined(separator: "\n")
     }
@@ -143,6 +150,9 @@ final class JobStore: ObservableObject {
         job.appliance = job.appliance.trimmingCharacters(in: .whitespacesAndNewlines)
         job.issue = job.issue.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let serviceAddress = job.serviceAddress?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        job.serviceAddress = serviceAddress.isEmpty ? nil : serviceAddress
+
         let technician = job.technician?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         job.technician = technician.isEmpty ? nil : technician
         job.updatedAt = .now
@@ -153,6 +163,7 @@ final class JobStore: ObservableObject {
         } else {
             updated.append(job)
         }
+
         try persist(updated)
     }
 
@@ -162,6 +173,7 @@ final class JobStore: ObservableObject {
 
     private func fileLocation() throws -> URL {
         let base: URL
+
         if let directory {
             base = directory
         } else {
@@ -172,6 +184,7 @@ final class JobStore: ObservableObject {
                 create: true
             ).appending(path: "RepairDesk", directoryHint: .isDirectory)
         }
+
         return base.appending(path: "jobs.json")
     }
 
