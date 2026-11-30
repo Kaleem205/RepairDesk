@@ -5,10 +5,16 @@ struct ContentView: View {
     @StateObject private var recents = RecentsStore()
 
     var body: some View {
-        AnalyzeView()
-            .tint(Theme.teal)
-            .environmentObject(appEnvironment)
-            .environmentObject(recents)
+        TabView {
+            AnalyzeView()
+                .tabItem { Label("Analyze", systemImage: "waveform") }
+
+            BatchView()
+                .tabItem { Label("Batch", systemImage: "square.stack.3d.up") }
+        }
+        .tint(Theme.teal)
+        .environmentObject(appEnvironment)
+        .environmentObject(recents)
     }
 }
 
