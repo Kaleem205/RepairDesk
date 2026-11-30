@@ -3,9 +3,13 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var appEnvironment = AppEnvironment()
     @StateObject private var recents = RecentsStore()
+    @StateObject private var jobs = JobStore()
 
     var body: some View {
         TabView {
+            JobsView()
+                .tabItem { Label("Jobs", systemImage: "wrench.and.screwdriver") }
+
             AnalyzeView()
                 .tabItem { Label("Analyze", systemImage: "waveform") }
 
@@ -18,6 +22,7 @@ struct ContentView: View {
         .tint(Theme.teal)
         .environmentObject(appEnvironment)
         .environmentObject(recents)
+        .environmentObject(jobs)
     }
 }
 

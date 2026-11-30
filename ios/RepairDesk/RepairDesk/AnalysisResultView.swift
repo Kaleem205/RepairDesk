@@ -5,6 +5,7 @@ struct AnalysisResultView: View {
 
     @EnvironmentObject private var env: AppEnvironment
     @EnvironmentObject private var recents: RecentsStore
+    @EnvironmentObject private var jobs: JobStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -21,6 +22,7 @@ struct AnalysisResultView: View {
     @State private var showDetails = false
     @State private var copiedKey: String?
     @State private var toastMessage: String?
+    @State private var jobDraft: RepairJob?
 
     private var anim: Animation? { reduceMotion ? nil : .smooth }
 
@@ -40,6 +42,9 @@ struct AnalysisResultView: View {
         .navigationTitle("Result")
         .navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottom) { toast }
+        .sheet(item: $jobDraft) { job in
+            JobEditorView(job: job)
+        }
         .task { recents.record(analysis, isDemo: env.isDemo) }
     }
 
@@ -77,6 +82,20 @@ struct AnalysisResultView: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
+
+            Button {
+                let transcript = mode == .reduced ? analysis.transcripts.noiseReduced : analysis.transcripts.original
+                jobDraft = jobs.job(for: analysis) ?? RepairJob.draft(
+                    from: analysis,
+                    transcript: transcript,
+                    isDemo: DemoFixtures.byID[analysis.id] != nil
+                )
+            } label: {
+                let exists = jobs.job(for: analysis) != nil
+                Label(exists ? "Open Repair Job" : "Create Repair Job", systemImage: exists ? "wrench" : "plus")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(jobs.loadError != nil)
 
             VStack(alignment: .leading, spacing: 6) {
                 Button {
