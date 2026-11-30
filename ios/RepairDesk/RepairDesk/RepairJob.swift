@@ -40,10 +40,48 @@ struct RepairJob: Codable, Identifiable {
         var job = Self()
         job.appliance = appliances.first { normalized.contains(" \($0) ") }?.capitalized ?? ""
         job.issue = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        job.customerName = suggestedCustomerName(in: transcript) ?? ""
         job.analysisID = analysis.id
         job.recordingName = analysis.filename
         job.isDemo = isDemo
         return job
+    }
+
+    private static func suggestedCustomerName(in transcript: String) -> String? {
+        let introduction = #"\bmy\s+(?:full\s+)?name(?:\s+is|['’]s)\s+"#
+        guard let expression = try? NSRegularExpression(pattern: introduction, options: .caseInsensitive) else {
+            return nil
+        }
+        let matches = expression.matches(in: transcript, range: NSRange(transcript.startIndex..., in: transcript))
+        // A conversation with multiple introductions needs a human to choose the customer.
+        guard matches.count == 1, let match = Range(matches[0].range, in: transcript) else {
+            return nil
+        }
+
+        let clause = transcript[match.upperBound...].prefix { !".,!?;:\n\r—–".contains($0) }
+        let words = clause.split(whereSeparator: \.isWhitespace)
+        let continuation: Set<String> = [
+            "my", "i", "i'm", "i’ve", "i've", "i’m", "and", "the", "our", "we", "it",
+            "can", "could", "please", "uh", "um", "speaking", "calling", "from", "at", "with"
+        ]
+        let name = words.prefix { !continuation.contains($0.lowercased()) }
+        let followingWords = words.dropFirst(name.count).prefix(2).map { $0.lowercased() }
+        if let nextWord = followingWords.first,
+           ["from", "at", "with"].contains(nextWord) || followingWords == ["calling", "from"] {
+            return nil
+        }
+
+        let nameWord = #"^\p{L}[\p{L}\p{M}]*(?:[’'\-]\p{L}[\p{L}\p{M}]*)*$"#
+        guard (1...4).contains(name.count),
+              name.allSatisfy({ $0.range(of: nameWord, options: .regularExpression) != nil }) else {
+            return nil
+        }
+        let candidate = name.joined(separator: " ")
+        let invalidNames: Set<String> = ["unknown", "anonymous", "not provided", "no name", "not available"]
+        guard candidate.count >= 2, !invalidNames.contains(candidate.lowercased()) else {
+            return nil
+        }
+        return candidate
     }
 
     var handoff: String {

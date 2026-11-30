@@ -199,7 +199,7 @@ enum DemoFixtures {
             return .failure(status: 422, message: "The recording could not be read or converted.")
         }
         if name.contains("unsupported") {
-            return .failure(status: 415, message: "Unsupported file format. Upload an MP3 or WAV file.")
+            return .failure(status: 415, message: ServiceError.unsupportedAudio.localizedDescription)
         }
 
         let base: Analysis

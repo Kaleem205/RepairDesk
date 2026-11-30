@@ -3,6 +3,7 @@ import logging
 import shutil
 import subprocess
 import wave
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -17,14 +18,22 @@ from backend.transcription import transcribe_audio
 app = FastAPI(title="RepairDesk API")
 logger = logging.getLogger(__name__)
 
+AUDIO_CONTAINERS = {
+    ".mp3": "mp3",
+    ".wav": "wav",
+    ".m4a": "m4a",
+    ".ogg": "ogg",
+    ".opus": "ogg",
+}
+
 
 @app.post("/recordings/inspect")
 def inspect_recording(file: UploadFile):
     filename = file.filename or ""
     extension = Path(filename).suffix.lower()
 
-    if extension not in {".mp3", ".wav"}:
-        raise HTTPException(415, "Upload an MP3 or WAV file.")
+    if extension not in AUDIO_CONTAINERS:
+        raise HTTPException(415, "Upload an MP3, WAV, M4A, OGG, or OPUS file.")
 
     started_at = perf_counter()
 
@@ -40,7 +49,7 @@ def inspect_recording(file: UploadFile):
                 [
                     "ffprobe", "-v", "error", "-select_streams", "a:0",
                     "-show_entries",
-                    "stream=sample_rate,channels:format=format_name,duration",
+                    "stream=codec_name,sample_rate,channels:format=format_name,duration",
                     "-of", "json", str(audio_path),
                 ],
                 capture_output=True,
@@ -56,8 +65,13 @@ def inspect_recording(file: UploadFile):
             sample_rate = int(stream["sample_rate"])
             channels = int(stream["channels"])
 
-            if audio_format["format_name"] != extension[1:] or duration <= 0:
-                raise ValueError("Invalid audio format or duration")
+            formats = audio_format["format_name"].split(",")
+            if AUDIO_CONTAINERS[extension] not in formats:
+                raise ValueError("The file extension does not match the audio container")
+            if extension == ".opus" and stream["codec_name"] != "opus":
+                raise ValueError("The file does not contain Opus audio")
+            if not isfinite(duration) or duration <= 0 or sample_rate <= 0 or channels <= 0:
+                raise ValueError("Invalid audio metadata")
 
             subprocess.run(
                 [

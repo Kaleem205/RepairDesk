@@ -33,6 +33,18 @@ final class AnalyzeViewModel: ObservableObject {
         Haptics.select()
     }
 
+    func importRecording(_ url: URL) {
+        guard !isProcessing else { return }
+        presented = nil
+        do {
+            select(try AudioImporter.copy(url))
+        } catch let error as ServiceError {
+            fail(error.localizedDescription)
+        } catch {
+            fail(ServiceError.unreadableFile(url.lastPathComponent).localizedDescription)
+        }
+    }
+
     func remove() {
         guard !isProcessing else { return }
         file = nil
@@ -71,7 +83,7 @@ final class AnalyzeViewModel: ObservableObject {
 
 struct AnalyzeView: View {
     @EnvironmentObject private var env: AppEnvironment
-    @StateObject private var vm = AnalyzeViewModel()
+    @ObservedObject var vm: AnalyzeViewModel
     @State private var showPicker = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -111,7 +123,7 @@ struct AnalyzeView: View {
                 Text("Customer support recordings, decoded.")
                     .font(.title3.weight(.semibold))
                     .multilineTextAlignment(.center)
-                Text("Choose a recorded support enquiry (MP3 or WAV) to see what the customer said and where speech was detected.")
+                Text("Choose a voice note or support recording.")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.white.opacity(0.78))
@@ -139,7 +151,7 @@ struct AnalyzeView: View {
 
             switch vm.phase {
             case .idle:
-                Label("Nothing selected yet. Choose an MP3 or WAV recording to begin.",
+                Label("Supported formats: \(AudioImporter.formatNames).",
                       systemImage: "tray")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -260,14 +272,10 @@ struct AnalyzeView: View {
         switch result {
         case .success(let urls):
             guard let url = urls.first else { return }
-            do {
-                vm.select(try AudioImporter.copy(url))
-            } catch {
-                vm.fail("That file couldn't be opened. Choose another MP3 or WAV file.")
-            }
+            vm.importRecording(url)
         case .failure(let error):
             if (error as? CocoaError)?.code == .userCancelled { return }
-            vm.fail("The file couldn't be opened. Choose another MP3 or WAV file.")
+            vm.fail("The audio file couldn't be opened. Try choosing it again.")
         }
     }
 }

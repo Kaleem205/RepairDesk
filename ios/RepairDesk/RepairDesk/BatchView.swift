@@ -168,7 +168,7 @@ struct BatchView: View {
             Text("Review several recordings")
                 .font(.title2.weight(.bold))
 
-            Text("Add MP3 or WAV files, then start the batch. Results appear together when processing finishes.")
+            Text("Add audio files, then start the batch. Results appear together when processing finishes.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }

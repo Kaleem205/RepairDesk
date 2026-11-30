@@ -19,12 +19,30 @@ struct SelectedAudio: Identifiable, Hashable {
 }
 
 enum AudioImporter {
-    static let types: [UTType] = [.mp3, .wav]
+    static let types: [UTType] = [.mp3, .wav, .mpeg4Audio]
+        + ["ogg", "opus"].compactMap { UTType(filenameExtension: $0) }
+
+    static let formatNames = "MP3, WAV, M4A, OGG, or OPUS"
+    private static let mimeTypes = [
+        "mp3": "audio/mpeg",
+        "wav": "audio/wav",
+        "m4a": "audio/mp4",
+        "ogg": "audio/ogg",
+        "opus": "audio/ogg"
+    ]
+
+    static func mimeType(for url: URL) throws -> String {
+        guard let type = mimeTypes[url.pathExtension.lowercased()] else {
+            throw ServiceError.unsupportedAudio
+        }
+        return type
+    }
 
     /// Copies a picked file into the app's temp folder while the security-scoped
     /// access is open, so it can still be read when the upload starts.
     /// The exact original filename is kept.
     static func copy(_ url: URL) throws -> SelectedAudio {
+        _ = try mimeType(for: url)
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
@@ -47,6 +65,7 @@ enum ServiceError: LocalizedError {
     case invalidResponse
     case badServerAddress
     case unreadableFile(String)
+    case unsupportedAudio
 
     var isNotFound: Bool {
         if case .http(let status, _) = self { return status == 404 }
@@ -58,7 +77,7 @@ enum ServiceError: LocalizedError {
         case .http(let status, let detail):
             switch status {
             case 404: return "No saved analysis has that ID."
-            case 415: return "That file type isn't supported. Choose an MP3 or WAV recording."
+            case 415: return detail ?? ServiceError.unsupportedAudio.errorDescription
             case 422: return detail ?? "No speech was detected, or the recording couldn't be read or converted."
             default: return detail ?? "The server sent back an unexpected error (code \(status))."
             }
@@ -68,6 +87,8 @@ enum ServiceError: LocalizedError {
             return "The server's reply wasn't in the format the app expected."
         case .badServerAddress:
             return "The Mac address isn't set up. Tap the gear icon and enter something like http://192.168.1.10:8000."
+        case .unsupportedAudio:
+            return "Choose an audio file in one of these formats: \(AudioImporter.formatNames)."
         case .unreadableFile(let name):
             return "Couldn't read \(name) from your iPhone. Try choosing it again."
         }
@@ -153,7 +174,7 @@ struct LiveRepairDeskService: RepairDeskService {
                 throw ServiceError.unreadableFile(file.filename)
             }
             let safeName = file.filename.replacingOccurrences(of: "\"", with: "%22")
-            let mime = file.filename.lowercased().hasSuffix(".mp3") ? "audio/mpeg" : "audio/wav"
+            let mime = try AudioImporter.mimeType(for: file.url)
             body.append("--\(boundary)\r\n")
             body.append("Content-Disposition: form-data; name=\"\(field)\"; filename=\"\(safeName)\"\r\n")
             body.append("Content-Type: \(mime)\r\n\r\n")
