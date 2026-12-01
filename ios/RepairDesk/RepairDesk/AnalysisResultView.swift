@@ -3,7 +3,6 @@ import SwiftUI
 struct AnalysisResultView: View {
     let analysis: Analysis
 
-    @EnvironmentObject private var env: AppEnvironment
     @EnvironmentObject private var recents: RecentsStore
     @EnvironmentObject private var jobs: JobStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,12 +23,13 @@ struct AnalysisResultView: View {
     @State private var toastMessage: String?
     @State private var jobDraft: RepairJob?
 
+    private var isDemoAnalysis: Bool { DemoFixtures.byID[analysis.id] != nil }
     private var anim: Animation? { reduceMotion ? nil : .smooth }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                if env.isDemo { demoBanner }
+                if isDemoAnalysis { demoBanner }
                 headerCard
                 transcriptSection
                 timelineSection
@@ -45,7 +45,7 @@ struct AnalysisResultView: View {
         .sheet(item: $jobDraft) { job in
             JobEditorView(job: job)
         }
-        .task { recents.record(analysis, isDemo: env.isDemo) }
+        .task { recents.record(analysis, isDemo: isDemoAnalysis) }
     }
 
     // MARK: - Demo banner
@@ -83,19 +83,32 @@ struct AnalysisResultView: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
 
+            let existingJob = jobs.job(for: analysis)
+            let original = analysis.transcripts.original
+            let reduced = analysis.transcripts.noiseReduced
+            let preferredOrder = mode == .reduced ? [reduced, original] : [original, reduced]
+            let usableTranscript = preferredOrder.first { transcript in
+                transcript.contains { $0.isLetter || $0.isNumber }
+            }
+
             Button {
-                let transcript = mode == .reduced ? analysis.transcripts.noiseReduced : analysis.transcripts.original
-                jobDraft = jobs.job(for: analysis) ?? RepairJob.draft(
-                    from: analysis,
-                    transcript: transcript,
-                    isDemo: DemoFixtures.byID[analysis.id] != nil
-                )
+                if let existingJob {
+                    jobDraft = existingJob
+                } else if let usableTranscript {
+                    jobDraft = RepairJob.draft(
+                        from: analysis,
+                        transcript: usableTranscript,
+                        isDemo: isDemoAnalysis
+                    )
+                }
             } label: {
-                let exists = jobs.job(for: analysis) != nil
-                Label(exists ? "Open Repair Job" : "Create Repair Job", systemImage: exists ? "wrench" : "plus")
+                Label(
+                    existingJob == nil ? "Create Repair Job" : "Open Repair Job",
+                    systemImage: existingJob == nil ? "plus" : "wrench"
+                )
             }
             .buttonStyle(PrimaryButtonStyle())
-            .disabled(jobs.loadError != nil)
+            .disabled(jobs.loadError != nil || (existingJob == nil && usableTranscript == nil))
 
             VStack(alignment: .leading, spacing: 6) {
                 Button {
@@ -103,7 +116,7 @@ struct AnalysisResultView: View {
                 } label: {
                     Label(
                         copiedKey == "id" ? "Copied" : "Copy Analysis ID",
-                        systemImage: copiedKey == "id" ? "checkmark" : "doc.on.doc"
+                        systemImage: copiedKey == "id" ? "checkmark.circle.fill" : "doc.on.doc"
                     )
                 }
                 .buttonStyle(SecondaryButtonStyle())
@@ -200,7 +213,7 @@ struct AnalysisResultView: View {
                 } label: {
                     Label(
                         copiedKey == key ? "Copied" : "Copy",
-                        systemImage: copiedKey == key ? "checkmark" : "doc.on.doc"
+                        systemImage: copiedKey == key ? "checkmark.circle.fill" : "doc.on.doc"
                     )
                     .font(.subheadline.weight(.semibold))
                 }
