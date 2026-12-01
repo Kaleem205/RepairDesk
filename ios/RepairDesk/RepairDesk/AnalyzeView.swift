@@ -28,6 +28,7 @@ final class AnalyzeViewModel: ObservableObject {
     func select(_ newFile: SelectedAudio) {
         guard !isProcessing else { return }
         file = newFile
+        presented = nil
         lastResult = nil
         phase = .selected
         Haptics.select()
@@ -35,13 +36,13 @@ final class AnalyzeViewModel: ObservableObject {
 
     func importRecording(_ url: URL) {
         guard !isProcessing else { return }
-        presented = nil
+
         do {
             select(try AudioImporter.copy(url))
         } catch let error as ServiceError {
-            fail(error.localizedDescription)
+            failImport(error.localizedDescription)
         } catch {
-            fail(ServiceError.unreadableFile(url.lastPathComponent).localizedDescription)
+            failImport(ServiceError.unreadableFile(url.lastPathComponent).localizedDescription)
         }
     }
 
@@ -52,8 +53,11 @@ final class AnalyzeViewModel: ObservableObject {
         phase = .idle
     }
 
-    func fail(_ message: String) {
+    func failImport(_ message: String) {
         guard !isProcessing else { return }
+        file = nil
+        presented = nil
+        lastResult = nil
         phase = .failed(message)
         Haptics.error()
     }
@@ -118,6 +122,7 @@ struct AnalyzeView: View {
         VStack(spacing: 18) {
             Wordmark()
             AudioMotif(isActive: vm.isProcessing)
+                .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
             VStack(spacing: 8) {
                 Text("Customer support recordings, decoded.")
@@ -177,7 +182,7 @@ struct AnalyzeView: View {
             ProgressView()
                 .controlSize(.large)
                 .tint(Theme.teal)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("Analyzing recording…").font(.headline)
                 Text("Reading the audio, detecting speech and transcribing the original and noise-reduced versions. This can take a little while.")
                     .font(.subheadline)
@@ -189,9 +194,9 @@ struct AnalyzeView: View {
     }
 
     private var successPanel: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Image(systemName: "checkmark.seal.fill")
-                .font(.title2)
+                .font(.title2.weight(.bold))
                 .foregroundStyle(Theme.teal)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Analysis complete").font(.headline)
@@ -217,7 +222,7 @@ struct AnalyzeView: View {
         .tint(Theme.amber)
     }
 
-    // MARK: Bottom actions (kept within thumb reach)
+    // MARK: Bottom actions
 
     private var actionBar: some View {
         VStack(spacing: 10) {
@@ -275,7 +280,7 @@ struct AnalyzeView: View {
             vm.importRecording(url)
         case .failure(let error):
             if (error as? CocoaError)?.code == .userCancelled { return }
-            vm.fail("The audio file couldn't be opened. Try choosing it again.")
+            vm.failImport("The audio file couldn't be opened. Try choosing it again.")
         }
     }
 }

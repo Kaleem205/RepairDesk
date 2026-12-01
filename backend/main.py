@@ -111,6 +111,14 @@ def inspect_recording(file: UploadFile):
         original_transcription = transcribe_audio_with_timestamps(original)
         cleaned_transcription = transcribe_audio_with_timestamps(cleaned)
 
+        has_transcript_content = any(
+            character.isalnum()
+            for transcription in (original_transcription, cleaned_transcription)
+            for character in transcription["text"]
+        )
+        if not has_transcript_content:
+            raise HTTPException(422, "No intelligible speech was found in this recording.")
+
         processing_seconds = perf_counter() - started_at
         real_time_factor = processing_seconds / duration
 
