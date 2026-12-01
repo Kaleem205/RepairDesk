@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from backend.noise import load_and_reduce_noise
 from backend.speech import detect_speech
 from backend.storage import get_analysis, save_analysis
-from backend.transcription import transcribe_audio
+from backend.transcription import transcribe_audio_with_timestamps
 
 app = FastAPI(title="RepairDesk API")
 logger = logging.getLogger(__name__)
@@ -108,10 +108,8 @@ def inspect_recording(file: UploadFile):
             raise HTTPException(422, "No speech was detected in this recording.")
 
         original, cleaned = load_and_reduce_noise(prepared_path)
-        transcripts = {
-            "original": transcribe_audio(original),
-            "noise_reduced": transcribe_audio(cleaned),
-        }
+        original_transcription = transcribe_audio_with_timestamps(original)
+        cleaned_transcription = transcribe_audio_with_timestamps(cleaned)
 
         processing_seconds = perf_counter() - started_at
         real_time_factor = processing_seconds / duration
@@ -126,7 +124,15 @@ def inspect_recording(file: UploadFile):
                 "channels": prepared_channels,
             },
             "speech_segments": speech_segments,
-            "transcripts": transcripts,
+            "transcripts": {
+                "original": original_transcription["text"],
+                "noise_reduced": cleaned_transcription["text"],
+            },
+            "transcription_language": original_transcription["language"],
+            "transcript_segments": {
+                "original": original_transcription["segments"],
+                "noise_reduced": cleaned_transcription["segments"],
+            },
             "processing_seconds": round(processing_seconds, 3),
             "real_time_factor": round(real_time_factor, 3),
         })
