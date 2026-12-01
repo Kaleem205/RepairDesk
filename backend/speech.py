@@ -1,38 +1,35 @@
-import wave
-from itertools import groupby
-from struct import unpack
+import numpy as np
+from faster_whisper.vad import VadOptions, get_speech_timestamps
+from scipy.io.wavfile import read
+
+SAMPLE_RATE = 16_000
+VAD_OPTIONS = VadOptions(
+    threshold=0.5,
+    min_speech_duration_ms=200,
+    min_silence_duration_ms=350,
+    speech_pad_ms=100,
+)
 
 
 def detect_speech(audio_path):
-    """Return the start and end times of likely speech in a prepared WAV."""
-    with wave.open(str(audio_path), "rb") as audio:
-        sample_rate = audio.getframerate()
-        sample_count = audio.getnframes()
-        samples = unpack(f"<{sample_count}h", audio.readframes(sample_count))
+    """Return Silero speech ranges in seconds for a prepared mono WAV."""
+    sample_rate, samples = read(audio_path)
+    if sample_rate != SAMPLE_RATE or samples.ndim != 1 or samples.dtype != np.int16:
+        raise ValueError("Expected a 16 kHz mono 16-bit PCM WAV.")
+    if samples.size == 0:
+        return []
 
-    frame_duration = 0.020  # 20 milliseconds
-    samples_per_frame = int(sample_rate * frame_duration)
+    audio = samples.astype(np.float32) / 32768.0
+    ranges = get_speech_timestamps(
+        audio,
+        vad_options=VAD_OPTIONS,
+        sampling_rate=sample_rate,
+    )
 
-    energies = []
-    for start in range(0, len(samples) - samples_per_frame + 1, samples_per_frame):
-        frame = samples[start : start + samples_per_frame]
-        energies.append(sum(sample ** 2 for sample in frame))
-
-    threshold = 0.01 * max(energies, default=0)
-    speech_flags = [energy > threshold for energy in energies]
-
-    segments = []
-    start_frame = 0
-
-    for is_speech, group in groupby(speech_flags):
-        end_frame = start_frame + len(list(group))
-
-        if is_speech:
-            segments.append({
-                "start_seconds": round(start_frame * frame_duration, 3),
-                "end_seconds": round(end_frame * frame_duration, 3),
-            })
-
-        start_frame = end_frame
-
-    return segments
+    return [
+        {
+            "start_seconds": round(segment["start"] / sample_rate, 3),
+            "end_seconds": round(segment["end"] / sample_rate, 3),
+        }
+        for segment in ranges
+    ]

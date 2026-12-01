@@ -24,7 +24,7 @@ RepairDesk is a Speech Processing course project for appliance repair teams. It 
 | **Analyze** | Import one MP3, WAV, M4A, OGG, or OPUS recording. Compare transcripts, review the speech timeline, and inspect technical details. |
 | **Batch** | Submit several recordings together. Each file gets its own result or error, so a failed file does not interrupt processing of the others. |
 | **Saved** | Reopen a server-side analysis by its ID or from the list of recently viewed results. |
-| **Jobs** | Create a job manually or draft one from a transcript. Edit the customer and appliance details, assign a technician, schedule a visit, open a service address in Apple Maps, and update the job status. **Today** shows visits scheduled for the current day. **Pending** groups overdue visits and jobs that need scheduling or assignment. |
+| **Jobs** | Create a job manually or draft one from a transcript. Edit customer and appliance details, assign a technician, schedule a visit, open a service address in Apple Maps, and update the job status. **Today** shows visits scheduled for the current day. **Pending** groups overdue visits and jobs that need scheduling or assignment. |
 
 The app opens in **Demo data** mode on a fresh install. Demo results use built-in examples. Select **Live backend** to analyze recordings with the Python service.
 
@@ -34,7 +34,7 @@ The app opens in **Demo data** mode on a fresh install. Demo results use built-i
 flowchart TD
     A["RepairDesk iPhone app"] -->|"Upload recording"| B["FastAPI on the Mac"]
     B --> C["Validate and convert to 16 kHz mono"]
-    C --> D["Detect speech activity"]
+    C --> D["Detect speech with Silero VAD"]
     D --> E["Transcribe original and noise-reduced audio"]
     E --> F["Save analysis JSON in SQLite"]
     F -->|"Return or retrieve result"| A
@@ -73,7 +73,7 @@ source "$HOME/.venvs/repairdesk/bin/activate"
 python -m pip install -r backend/requirements.txt
 ```
 
-To use a specific Python version already installed on your Mac, use its executable when creating the environment. For Python 3.13, run `python3.13 -m venv "$HOME/.venvs/repairdesk"`.
+To use an installed version of Python, use its executable when creating the environment. For Python 3.13, run `python3.13 -m venv "$HOME/.venvs/repairdesk"`.
 
 ### 3. Start the server on the Mac
 
@@ -149,13 +149,13 @@ The local base URL is `http://127.0.0.1:8000` when starting the server on the Ma
 | `id`, `filename` | Unique analysis ID and submitted filename. |
 | `duration_seconds`, `sample_rate_hz`, `channels` | Input recording metadata. |
 | `prepared_audio` | Sample rate and channel count after conversion. |
-| `speech_segments` | Estimated speech activity ranges, each with `start_seconds` and `end_seconds`. |
+| `speech_segments` | Speech activity ranges estimated by Silero VAD, each with `start_seconds` and `end_seconds`. |
 | `transcripts` | Full transcript strings under `original` and `noise_reduced`. |
 | `transcription_language` | Configured Whisper language, currently `en`. |
 | `transcript_segments` | Whisper segments for both audio versions, with `start_seconds`, `end_seconds`, and `text`. |
 | `processing_seconds`, `real_time_factor` | Server processing time for the analysis and its ratio to the recording duration. |
 
-The energy detector estimates speech activity. Whisper estimates timestamps for recognized phrases. The iPhone's speech activity timeline uses `speech_segments`. Analyses saved before the timestamp update may lack `transcription_language` and `transcript_segments`.
+Silero VAD estimates when speech occurs. Whisper estimates timestamps for recognized phrases. The iPhone's speech activity timeline uses `speech_segments`. Analyses saved before the timestamp update may lack `transcription_language` and `transcript_segments`.
 
 ## Verify the backend
 
@@ -208,14 +208,16 @@ curl -fsS \
 | Whole batch | HTTP `200` with four results, one success, and three failures. |
 | Unknown analysis ID | HTTP `404` when requesting `GET /recordings/unknown-test-id`. |
 
+For an additional check, run a batch with a noise-only recording and a normal voice note. Expect a no-speech error for the noise-only file and a successful analysis for the voice note.
+
 ## Speech processing and evaluation
 
 ### Signal processing and recognition
 
 1. **Validate the upload.** FFprobe checks the first audio stream, container, duration, sample rate, and channel count.
-2. **Standardize the signal.** FFmpeg prepares signed 16-bit PCM at 16 kHz, mono. The backend scales the PCM samples to floating point before recognition.
-3. **Estimate speech activity.** The detector calculates energy over 20 ms frames and groups adjacent frames above a threshold based on the recording's peak frame energy. Short pauses and background noise can affect the estimated ranges.
-4. **Compare two transcriptions.** The backend runs Whisper `base` through faster-whisper with CPU `int8` and English configured. It transcribes the prepared original signal and a noise-reduced copy produced by `noisereduce` with `prop_decrease=0.75`. Both passes use the full recording after the speech check. [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [noisereduce](https://github.com/timsainb/noisereduce)
+2. **Standardize the signal.** FFmpeg prepares signed 16-bit PCM at 16 kHz, mono. The backend scales the PCM samples to floating point before speech detection and recognition.
+3. **Estimate speech activity.** Silero VAD, provided by faster-whisper, estimates where speech occurs in the prepared audio. RepairDesk uses a speech probability threshold of 0.5, a minimum speech duration of 200 ms, a minimum silence duration of 350 ms, and 100 ms of padding around each detected range. If Silero finds no speech, the API returns HTTP 422 before starting transcription. [faster-whisper VAD documentation](https://github.com/SYSTRAN/faster-whisper#vad-filter)
+4. **Compare two transcriptions.** The backend runs Whisper `base` through faster-whisper with CPU `int8` and English configured. It transcribes the prepared original signal and a noise-reduced copy produced by `noisereduce` with `prop_decrease=0.75`. Both passes use the full recording after the speech check. If both transcripts are empty or punctuation-only, the API returns HTTP 422. [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [noisereduce](https://github.com/timsainb/noisereduce)
 5. **Save the result.** SQLite stores the analysis under a generated ID, including transcripts, both types of segments, and performance measurements.
 
 ### Reproduce the evaluation
@@ -235,6 +237,7 @@ curl -fsS \
 | FFmpeg | 9.0.2 |
 | FastAPI / Uvicorn | 0.165.0 / 0.55.0 |
 | faster-whisper / CTranslate2 | 1.2.1 / 4.8.4 |
+| ONNX Runtime | 1.31.1 |
 | NumPy / SciPy / noisereduce | 2.1.3 / 1.15.3 / 3.0.3 |
 | python-multipart | 0.0.34 |
 
@@ -245,7 +248,7 @@ The install command uses the repository's dependency list. For an evaluation run
 - The backend saves analysis JSON in `data/repairdesk.sqlite3`. It processes uploads and converted audio in a temporary directory. Keep database backups private if they contain customer transcripts.
 - The iPhone stores repair jobs in its local app container. Check customer names, phone numbers, addresses, and job details before sharing. Opening a service address in Maps sends that address to Apple Maps.
 - Live mode is intended for development on a trusted local network. The backend has no authentication, and this setup uses HTTP. Use recordings you have permission to process and keep customer recordings, transcripts, and databases out of Git.
-- Review transcripts and job drafts before making repair decisions. Noise reduction can help or hurt recognition depending on the clip. English is the configured recognition language.
+- Review transcripts and job drafts before making repair decisions. Silero can miss faint speech or misclassify some sounds. Noise reduction can help or hurt recognition depending on the clip. English is the configured recognition language.
 
 ## Troubleshooting
 
@@ -257,7 +260,7 @@ The install command uses the repository's dependency list. For an evaluation run
 | The iPhone cannot connect | Verify the Mac's current LAN IP, the app's saved URL, and local network permission. Both devices must be on the same network, and Uvicorn should be bound to `0.0.0.0` or the Mac's LAN IP. |
 | The iPhone shows sample results | Select **Live backend** under **Analyze → Settings**. |
 | Safari shows only `Example Value` | Run a request using **Try it out → Execute** and look for **Server response → Response body**. |
-| The API reports `422` | Check that the recording plays, contains speech, and has an extension that matches its actual format. |
+| The API reports `422` | Read the error message. Check that the recording plays, contains clear speech, and has an extension that matches its actual format. |
 | The server says the port is already in use | Stop the previous Uvicorn process with **Control+C** in its Terminal, or select another port and update the URL in the app. |
 | An older analysis lacks transcript timestamps | Upload the recording again to create a new analysis with the current response fields. |
 | Xcode cannot install the app | Check signing, Developer Mode, the run destination, and the project's iOS deployment target. |
@@ -267,12 +270,12 @@ The install command uses the repository's dependency list. For an evaluation run
 | Path | Purpose |
 | --- | --- |
 | [`backend/main.py`](backend/main.py) | FastAPI endpoints, upload validation, conversion, and analysis pipeline. |
-| [`backend/speech.py`](backend/speech.py) | Energy-based voice activity detection. |
+| [`backend/speech.py`](backend/speech.py) | Silero voice activity detection and speech time ranges. |
 | [`backend/noise.py`](backend/noise.py) | Audio scaling and noise reduction. |
 | [`backend/transcription.py`](backend/transcription.py) | Cached Whisper model and timestamped transcription. |
 | [`backend/storage.py`](backend/storage.py) | SQLite storage and analysis retrieval. |
 | [`backend/requirements.txt`](backend/requirements.txt) | Python dependencies. |
 | [`ios/RepairDesk/RepairDesk.xcodeproj`](ios/RepairDesk/RepairDesk.xcodeproj) | Xcode project for the iPhone app. |
 | [`ios/RepairDesk/RepairDesk/`](ios/RepairDesk/RepairDesk/) | SwiftUI screens, API client, and repair job models. |
-| [`notebooks/01_audio_preparation.ipynb`](notebooks/01_audio_preparation.ipynb) | Audio preparation notebook. |
+| [`notebooks/01_audio_preparation.ipynb`](notebooks/01_audio_preparation.ipynb) | Audio preparation and early speech-detection experiments. |
 | `data/` | Local recordings, evaluation outputs saved here, and the SQLite database. Excluded from Git. |
