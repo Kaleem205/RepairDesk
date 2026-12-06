@@ -3,19 +3,23 @@ import SwiftUI
 
 struct JobsView: View {
     private enum Page: String, CaseIterable {
-        case all = "All Jobs"
         case today = "Today"
-        case attention = "Pending"
+        case pending = "Pending"
+        case all = "All Jobs"
     }
 
-    private enum AttentionReason: String, CaseIterable {
+    private enum PendingReason: String, CaseIterable {
         case overdue = "Overdue visits"
         case unscheduled = "Schedule a visit"
         case unassigned = "Assign a technician"
     }
 
     @EnvironmentObject private var store: JobStore
-    @State private var page: Page = .all
+    @Environment(\.calendar) private var calendar
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var page: Page = .today
+    @State private var today = Date.now
     @State private var search = ""
     @State private var statusFilter: RepairJob.Status?
     @State private var editor: RepairJob?
@@ -29,13 +33,8 @@ struct JobsView: View {
         guard !query.isEmpty else { return store.jobs }
 
         return store.jobs.filter { job in
-            [
-                job.appliance,
-                job.issue,
-                job.customerName,
-                job.phone,
-                job.technician ?? ""
-            ].contains { $0.localizedCaseInsensitiveContains(query) }
+            [job.appliance, job.issue, job.customerName, job.phone, job.technician ?? ""]
+                .contains { $0.localizedCaseInsensitiveContains(query) }
         }
     }
 
@@ -45,22 +44,20 @@ struct JobsView: View {
     }
 
     private var visitsToday: [RepairJob] {
-        let calendar = Calendar.current
-        let now = Date.now
-
-        let visits = matchingJobs.compactMap { job -> (job: RepairJob, date: Date)? in
-            guard let date = job.visitDate, calendar.isDate(date, inSameDayAs: now) else {
-                return nil
+        matchingJobs
+            .compactMap { job -> (job: RepairJob, date: Date)? in
+                guard let date = job.visitDate, calendar.isDate(date, inSameDayAs: today) else {
+                    return nil
+                }
+                return (job, date)
             }
-            return (job, date)
-        }
-
-        return visits.sorted { $0.date < $1.date }.map { $0.job }
+            .sorted { $0.date < $1.date }
+            .map(\.job)
     }
 
-    private var attentionGroups: [AttentionReason: [RepairJob]] {
-        let startOfToday = Calendar.current.startOfDay(for: .now)
-        var groups: [AttentionReason: [RepairJob]] = [:]
+    private var pendingGroups: [PendingReason: [RepairJob]] {
+        let startOfToday = calendar.startOfDay(for: today)
+        var groups: [PendingReason: [RepairJob]] = [:]
 
         for job in matchingJobs where job.status != .completed {
             if let visit = job.visitDate, visit < startOfToday {
@@ -94,15 +91,15 @@ struct JobsView: View {
                     }
                 } else {
                     switch page {
-                    case .all:
-                        allJobsContent
-                    case .today:
-                        todayContent
-                    case .attention:
-                        attentionContent
+                    case .today: todayContent
+                    case .pending: pendingContent
+                    case .all: allJobsContent
                     }
                 }
             }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Theme.canvas)
             .navigationTitle("Jobs")
             .searchable(text: $search, prompt: "Search jobs")
             .toolbar {
@@ -134,6 +131,53 @@ struct JobsView: View {
             .sheet(item: $editor) { job in
                 JobEditorView(job: job)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                today = .now
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    today = .now
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var todayContent: some View {
+        let jobs = visitsToday
+
+        if jobs.isEmpty {
+            ContentUnavailableView(
+                searchQuery.isEmpty ? "No visits scheduled today" : "No matching visits today",
+                systemImage: "calendar"
+            )
+        } else {
+            Section {
+                jobRows(jobs)
+            } header: {
+                Text(today, format: .dateTime.weekday(.wide).day().month(.wide))
+                    .textCase(nil)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pendingContent: some View {
+        let groups = pendingGroups
+
+        if groups.isEmpty {
+            ContentUnavailableView(
+                searchQuery.isEmpty ? "No pending jobs" : "No matching pending jobs",
+                systemImage: "checkmark.circle"
+            )
+        } else {
+            ForEach(PendingReason.allCases, id: \.self) { reason in
+                if let jobs = groups[reason] {
+                    Section(reason.rawValue) {
+                        jobRows(jobs)
+                    }
+                }
+            }
         }
     }
 
@@ -158,42 +202,6 @@ struct JobsView: View {
         }
     }
 
-    @ViewBuilder
-    private var todayContent: some View {
-        let jobs = visitsToday
-
-        if jobs.isEmpty {
-            ContentUnavailableView(
-                searchQuery.isEmpty ? "No visits scheduled today" : "No matching visits today",
-                systemImage: "calendar"
-            )
-        } else {
-            Section("Today’s visits") {
-                jobRows(jobs)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var attentionContent: some View {
-        let groups = attentionGroups
-
-        if groups.isEmpty {
-            ContentUnavailableView(
-                searchQuery.isEmpty ? "No jobs need attention" : "No matching jobs need attention",
-                systemImage: "checkmark.circle"
-            )
-        } else {
-            ForEach(AttentionReason.allCases, id: \.self) { reason in
-                if let jobs = groups[reason] {
-                    Section(reason.rawValue) {
-                        jobRows(jobs)
-                    }
-                }
-            }
-        }
-    }
-
     private func jobRows(_ jobs: [RepairJob]) -> some View {
         ForEach(jobs) { job in
             Button {
@@ -202,6 +210,7 @@ struct JobsView: View {
                 jobRow(job)
             }
             .buttonStyle(.plain)
+            .listRowBackground(Theme.card)
         }
     }
 
@@ -210,43 +219,82 @@ struct JobsView: View {
     }
 
     private func jobRow(_ job: RepairJob) -> some View {
+        let customer = job.customerName.trimmingCharacters(in: .whitespacesAndNewlines)
         let technician = technicianName(for: job)
 
-        return HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(job.appliance)
-                    .font(.headline)
+        return VStack(alignment: .leading, spacing: 8) {
+            if let visit = job.visitDate {
+                Label {
+                    Text(page == .today
+                         ? visit.formatted(date: .omitted, time: .shortened)
+                         : visit.formatted(date: .abbreviated, time: .shortened))
+                        .monospacedDigit()
+                } icon: {
+                    Image(systemName: "clock")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.teal)
+            }
 
-                Text(job.issue)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-
-                Label(technician.isEmpty ? "Unassigned" : technician, systemImage: "person")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-
-                if let visit = job.visitDate {
-                    Label(visit.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(job.appliance)
+                        .font(.headline)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    statusLabel(job.status)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
-                if job.isDemo {
-                    Text("Demo job")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.amber)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(job.appliance)
+                        .font(.headline)
+                    statusLabel(job.status)
                 }
             }
 
-            Spacer()
+            if !customer.isEmpty {
+                Text(customer)
+                    .font(.subheadline.weight(.medium))
+                    .accessibilityLabel("Customer: \(customer)")
+            }
 
-            Text(job.status.rawValue)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.teal)
-                .multilineTextAlignment(.trailing)
+            Text(job.issue)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+
+            Label(
+                technician.isEmpty ? "Technician unassigned" : "Technician: \(technician)",
+                systemImage: "person.badge.key"
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+
+            if job.isDemo {
+                Text("Demo job")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.amber)
+            }
         }
-        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 7)
         .contentShape(Rectangle())
+    }
+
+    private func statusLabel(_ status: RepairJob.Status) -> some View {
+        let color: Color = switch status {
+        case .new: Theme.teal
+        case .inProgress: Theme.amber
+        case .completed: .secondary
+        }
+
+        return Text(status.rawValue)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.12), in: Capsule())
     }
 }
 
