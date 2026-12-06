@@ -3,6 +3,7 @@
 //  RepairDesk
 //
 //  The Analyze tab: idle, file-selected, processing, success and failure.
+//  Same layout as before, with light visual polish only.
 //
 
 import SwiftUI
@@ -135,12 +136,29 @@ struct AnalyzeView: View {
             }
             .foregroundStyle(.white)
         }
-        .padding(24)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 28)
         .frame(maxWidth: .infinity)
-        .background(
-            LinearGradient(colors: [Theme.navy, Theme.navyLift], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 28, style: .continuous)
-        )
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+            ZStack {
+                shape.fill(LinearGradient(colors: [Theme.navy, Theme.navyLift],
+                                          startPoint: .topLeading, endPoint: .bottomTrailing))
+                // Soft teal light behind the waveform
+                shape.fill(RadialGradient(colors: [Theme.tealBright.opacity(0.16), .clear],
+                                          center: .center, startRadius: 0, endRadius: 220))
+            }
+        }
+        // Fine edge highlight, brighter at the top, for a crisper card
+        .overlay {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0.04)],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: 1
+                )
+        }
+        .shadow(color: Theme.navy.opacity(0.25), radius: 18, y: 10)
     }
 
     // MARK: State content
@@ -250,6 +268,7 @@ struct AnalyzeView: View {
         .padding(.top, 12)
         .padding(.bottom, 8)
         .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 
     private func primary(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -300,9 +319,9 @@ struct SelectedFileCard: View {
                     .font(.largeTitle)
                     .foregroundStyle(Theme.teal)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Selected recording")
+                    Text("SELECTED RECORDING")
                         .font(.caption.weight(.semibold))
-                        .textCase(.uppercase)
+                        .tracking(0.6)
                         .foregroundStyle(.secondary)
                     Text(file.filename)
                         .font(.headline)
@@ -311,6 +330,8 @@ struct SelectedFileCard: View {
                         .textSelection(.enabled)
                 }
             }
+
+            Divider()
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { buttons }
